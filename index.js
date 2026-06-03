@@ -1,191 +1,187 @@
+const inquirer = require('inquirer');
 const fs = require('fs');
 const path = require('path');
-const inquirer = require('inquirer');
 
-function loadCatalog() {
-  try {
-    const data = fs.readFileSync('./catalog.json', 'utf-8');
-    return JSON.parse(data);
-  } catch (error) {
-    console.error('Error loading catalog:', error.message);
-    process.exit(1);
+const catalogPath = path.join(__dirname, 'catalog.json');
+let catalog;
+
+try {
+  const rawData = fs.readFileSync(catalogPath, 'utf-8');
+  catalog = JSON.parse(rawData);
+
+  if (!catalog.products || !Array.isArray(catalog.products)) {
+    throw new Error('Invalid catalog structure');
   }
-}
-
-function getRegions(catalog) {
-  const regions = new Set();
-  catalog.products.forEach(product => {
-    Object.keys(product.prices).forEach(region => regions.add(region));
-  });
-  return Array.from(regions);
-}
-
-function getProductsForRegion(catalog, region) {
-  return catalog.products.map(product => ({
-    id: product.id,
-    name: product.name,
-    category: product.category,
-    price: product.prices[region]
-  }));
-}
-
-function findCheapestInCategory(catalog, category, region) {
-  const productsInCategory = catalog.products.filter(
-    p => p.category === category
-  );
-
-  let cheapest = null;
-  let minPrice = Infinity;
-
-  productsInCategory.forEach(product => {
-    const price = product.prices[region];
-    if (price < minPrice) {
-      minPrice = price;
-      cheapest = { ...product, price };
-    }
-  });
-
-  return cheapest;
-}
-
-function getRetentionOffer(catalog, currentProduct, region) {
-  const cheapest = findCheapestInCategory(catalog, currentProduct.category, region);
-
-  if (currentProduct.id === cheapest.id) {
-    const discountedPrice = Math.round(currentProduct.price * 0.95);
-    return {
-      type: 'discount',
-      product: currentProduct,
-      originalPrice: currentProduct.price,
-      finalPrice: discountedPrice,
-      message: `Special offer! 5% discount on "${currentProduct.name}"\nWas: ${currentProduct.price} RUB → Now: ${discountedPrice} RUB`
-    };
-  }
-
-  return {
-    type: 'alternative',
-    product: cheapest,
-    originalPrice: currentProduct.price,
-    finalPrice: cheapest.price,
-    message: `We recommend a better deal:\n"${cheapest.name}" — ${cheapest.price} RUB\n(you save: ${currentProduct.price - cheapest.price} RUB)`
-  };
-}
-
-function saveOrder(order) {
-  const ordersDir = path.join(__dirname, 'orders');
-
-  if (!fs.existsSync(ordersDir)) {
-    fs.mkdirSync(ordersDir);
-  }
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const filename = `order_${timestamp}.json`;
-  const filepath = path.join(ordersDir, filename);
-
-  fs.writeFileSync(filepath, JSON.stringify(order, null, 2), 'utf-8');
-  console.log(`\nOrder saved: ${filename}`);
+} catch (error) {
+  console.error('Error loading catalog:', error.message);
+  process.exit(1);
 }
 
 async function main() {
-  console.log('Construction Materials Order System\n');
+  console.log('=== Construction Materials Order System ===\n');
 
-  const catalog = loadCatalog();
-  const regions = getRegions(catalog);
-
-  const { region } = await inquirer.prompt([
+  const regions = ['SPB', 'MSK', 'KRD'];
+  const { selectedRegion } = await inquirer.prompt([
     {
       type: 'list',
-      name: 'region',
-      message: 'Select region:',
+      name: 'selectedRegion',
+      message: 'Select your region:',
       choices: regions
     }
   ]);
 
-  console.log(`\nRegion: ${region}\n`);
+  const availableProducts = catalog.products.filter(
+    product => product.prices && product.prices[selectedRegion]
+  );
 
-  const products = getProductsForRegion(catalog, region);
-  
-  console.log('Available products:\n');
-  products.forEach((p, index) => {
-    console.log(`${index + 1}. ${p.name} — ${p.price} RUB (${p.category})`);
+  if (availableProducts.length === 0) {
+    console.log('No products available for this region.');
+    return;
+  }
+
+  console.log(`\nAvailable products in ${selectedRegion}:\n`);
+  availableProducts.forEach((product, index) => {
+    console.log(
+      `${index + 1}. ${product.name} (${product.category}) - ${product.prices[selectedRegion]} ₽/${product.unit}`
+    );
   });
 
-  const { productIndex } = await inquirer.prompt([
+  const { productChoice } = await inquirer.prompt([
     {
       type: 'number',
-      name: 'productIndex',
-      message: '\nEnter product number:',
+      name: 'productChoice',
+      message: 'Select product number:',
       validate: (input) => {
         const num = parseInt(input);
-        if (num >= 1 && num <= products.length) return true;
-        return `Enter number from 1 to ${products.length}`;
+        return num >= 1 && num <= availableProducts.length
+          ? true
+          : `Enter number from 1 to ${availableProducts.length}`;
       }
     }
   ]);
 
-  const selectedProduct = products[productIndex - 1];
-  const fullProduct = catalog.products.find(p => p.id === selectedProduct.id);
+  const selectedProduct = availableProducts[productChoice - 1];
 
-  console.log(`\nYour order:\n${selectedProduct.name}\nPrice: ${selectedProduct.price} RUB\n`);
-
-  const { confirm } = await inquirer.prompt([
+  const { quantity } = await inquirer.prompt([
     {
-      type: 'confirm',
-      name: 'confirm',
-      message: 'Confirm order?',
-      default: true
+      type: 'number',
+      name: 'quantity',
+      message: `Quantity (${selectedProduct.unit}):`,
+      validate: (input) => (input > 0 ? true : 'Quantity must be greater than 0')
     }
   ]);
 
-  let finalProduct = selectedProduct;
-  let finalPrice = selectedProduct.price;
+  console.log('\n--- Order Summary ---');
+  console.log(`Product: ${selectedProduct.name}`);
+  console.log(`Category: ${selectedProduct.category}`);
+  console.log(`Quantity: ${quantity} ${selectedProduct.unit}`);
+  console.log(`Price per unit: ${selectedProduct.prices[selectedRegion]} ₽`);
+  console.log(`Total: ${quantity * selectedProduct.prices[selectedRegion]} ₽`);
 
-  if (!confirm) {
-    console.log('\nWait, we have an offer for you...\n');
+  const { confirmOrder } = await inquirer.prompt([
+    {
+      type: 'confirm',
+      name: 'confirmOrder',
+      message: 'Confirm order?',
+      default: false
+    }
+  ]);
 
-    const offer = getRetentionOffer(catalog, fullProduct, region);
-    console.log(offer.message);
+  let orderData = {
+    region: selectedRegion,
+    productId: selectedProduct.id,
+    productName: selectedProduct.name,
+    category: selectedProduct.category,
+    quantity: quantity,
+    unit: selectedProduct.unit,
+    pricePerUnit: selectedProduct.prices[selectedRegion],
+    totalPrice: quantity * selectedProduct.prices[selectedRegion],
+    date: new Date().toISOString()
+  };
 
-    const { acceptOffer } = await inquirer.prompt([
+  if (!confirmOrder) {
+    console.log('\n🤔 Looking for better options...\n');
+
+    const currentCategory = selectedProduct.category;
+
+    const categoryProducts = catalog.products.filter(
+      p => p.category === currentCategory && p.prices[selectedRegion]
+    );
+
+    const cheapestProduct = categoryProducts.reduce((min, product) => {
+      return product.prices[selectedRegion] < min.prices[selectedRegion] ? product : min;
+    });
+
+    let retentionOffer;
+
+    if (cheapestProduct.id === selectedProduct.id) {
+      const discountedPrice = selectedProduct.prices[selectedRegion] * 0.95;
+      retentionOffer = {
+        type: 'discount',
+        product: selectedProduct,
+        originalPrice: selectedProduct.prices[selectedRegion],
+        newPrice: Math.round(discountedPrice),
+        discount: 5
+      };
+
+      console.log(`💰 Special offer! 5% discount on "${selectedProduct.name}"`);
+      console.log(`Price: ${retentionOffer.originalPrice} ₽ → ${retentionOffer.newPrice} ₽`);
+    } else {
+      retentionOffer = {
+        type: 'alternative',
+        product: cheapestProduct,
+        price: cheapestProduct.prices[selectedRegion],
+        savings: selectedProduct.prices[selectedRegion] - cheapestProduct.prices[selectedRegion]
+      };
+
+      console.log(`💡 We recommend a better option:`);
+      console.log(`"${cheapestProduct.name}" — ${retentionOffer.price} ₽/${cheapestProduct.unit}`);
+      console.log(`Savings: ${retentionOffer.savings} ₽ per unit`);
+    }
+
+    const { finalConfirm } = await inquirer.prompt([
       {
         type: 'confirm',
-        name: 'acceptOffer',
-        message: '\nAccept this offer?',
-        default: true
+        name: 'finalConfirm',
+        message: 'Confirm order with this offer?',
+        default: false
       }
     ]);
 
-    if (!acceptOffer) {
-      console.log('\nOrder cancelled. Thank you!');
+    if (!finalConfirm) {
+      console.log('\n❌ Order cancelled.');
       return;
     }
 
-    if (offer.type === 'alternative') {
-      finalProduct = catalog.products.find(p => p.id === offer.product.id);
-      finalPrice = offer.finalPrice;
+    if (retentionOffer.type === 'discount') {
+      orderData.pricePerUnit = retentionOffer.newPrice;
+      orderData.totalPrice = quantity * retentionOffer.newPrice;
+      orderData.note = `5% discount applied (was ${retentionOffer.originalPrice} ₽)`;
     } else {
-      finalPrice = offer.finalPrice;
+      orderData.productId = retentionOffer.product.id;
+      orderData.productName = retentionOffer.product.name;
+      orderData.pricePerUnit = retentionOffer.price;
+      orderData.totalPrice = quantity * retentionOffer.price;
+      orderData.note = `Replaced with better option (savings ${retentionOffer.savings} ₽ per unit)`;
     }
   }
 
-  const order = {
-    orderId: `ORD-${Date.now()}`,
-    date: new Date().toISOString(),
-    region: region,
-    product: {
-      id: finalProduct.id,
-      name: finalProduct.name,
-      category: finalProduct.category
-    },
-    price: finalPrice,
-    status: 'confirmed'
-  };
+  const ordersDir = path.join(__dirname, 'orders');
+  if (!fs.existsSync(ordersDir)) {
+    fs.mkdirSync(ordersDir);
+  }
 
-  saveOrder(order);
-  console.log('\nOrder successfully created!');
+  const timestamp = Date.now();
+  const orderFileName = `order_${timestamp}.json`;
+  const orderFilePath = path.join(ordersDir, orderFileName);
+
+  fs.writeFileSync(orderFilePath, JSON.stringify(orderData, null, 2));
+
+  console.log('\n✅ Order saved successfully!');
+  console.log(`File: ${orderFileName}`);
 }
 
 main().catch(error => {
-  console.error('Application error:', error.message);
+  console.error('Application error:', error);
   process.exit(1);
 });

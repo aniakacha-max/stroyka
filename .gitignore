@@ -1,9 +1,5 @@
-   node_modules/
-   orders/
-   .DS_Store
-*.js
-*.ts
-*.md
-*.json
-/node_modules/ansi-styles
-/node_modules
+node_modules/
+
+orders/
+
+.DS_Store
